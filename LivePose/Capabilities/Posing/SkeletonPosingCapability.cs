@@ -29,6 +29,7 @@ namespace LivePose.Capabilities.Posing
         private readonly ConfigurationService _configurationService;
         private readonly IpcService _ipcService;
         private readonly IDataManager _dataManager;
+        private readonly IPluginLog _pluginLog;
         
         public Skeleton? CharacterSkeleton { get; private set; }
         public Skeleton? MainHandSkeleton { get; private set; }
@@ -54,7 +55,7 @@ namespace LivePose.Capabilities.Posing
         public uint ActiveMinion = 0;
         public Transform? MinionLock { get; private set; }
 
-        public SkeletonPosingCapability(ActorEntity parent, SkeletonService skeletonService, PosingService posingService, HeelsService heelsService, IFramework framework, ConfigurationService configurationService, IpcService ipcService, IDataManager dataManager) : base(parent)
+        public SkeletonPosingCapability(ActorEntity parent, SkeletonService skeletonService, PosingService posingService, HeelsService heelsService, IFramework framework, ConfigurationService configurationService, IpcService ipcService, IDataManager dataManager, IPluginLog pluginLog) : base(parent)
         {
             _skeletonService = skeletonService;
             _posingService = posingService;
@@ -63,6 +64,7 @@ namespace LivePose.Capabilities.Posing
             _configurationService = configurationService;
             _ipcService = ipcService;
             _dataManager = dataManager;
+            _pluginLog = pluginLog;
             
             _skeletonService.SkeletonUpdateStart += OnSkeletonUpdateStart;
             _skeletonService.SkeletonUpdateEnd += OnSkeletonUpdateEnd;
@@ -235,23 +237,43 @@ namespace LivePose.Capabilities.Posing
         
         public bool CursedMode { get; set; }
         
-        public unsafe void ApplyTimelinePose() {
-            if(!IsReady) return;
+        public unsafe void ApplyTimelinePose(bool retryIfNotReady = false, int maxRetryCount = 30) {
+            if(!IsReady) {
+                _pluginLog.Debug($"{Character.Name} not ready for ApplyTimelinePose");
+                if(retryIfNotReady && maxRetryCount > 0) {
+                    _framework.RunOnTick(() => {
+                        ApplyTimelinePose(true, maxRetryCount - 1);
+                    }, delayTicks: 20);
+                }
+                return;
+            }
             if(CursedMode) return;
             var chr = (Character*)Character.Address;
             var currentBodyPose = chr->Timeline.TimelineSequencer.GetSlotTimeline(0);
             var currentUpperBodyPose = chr->Timeline.TimelineSequencer.GetSlotTimeline(1);
             var currentFacePose =  chr->Timeline.TimelineSequencer.GetSlotTimeline(2);
-            ApplyTimelinePose(currentBodyPose, currentUpperBodyPose, currentFacePose);
+            ApplyTimelinePose(currentBodyPose, currentUpperBodyPose, currentFacePose, retryIfNotReady, maxRetryCount);
         }
 
-        private void ApplyTimelinePose(ushort main, ushort upperBody, ushort face) {
+        private void ApplyTimelinePose(ushort main, ushort upperBody, ushort face, bool retryIfNotReady = false, int maxRetryCount = 30) {
             if(CursedMode) return;
-            if(!IsReady) return;
+            if(!IsReady) {
+                _pluginLog.Debug($"{Character.Name} not ready for ApplyTimelinePose({main}, {upperBody}, {face})");
+
+                if(retryIfNotReady && maxRetryCount > 0) {
+                    _framework.RunOnTick(() => {
+                        ApplyTimelinePose(main, upperBody, face, true, maxRetryCount - 1);
+                    }, delayTicks: 20);
+                }
+                
+                return;
+            }
+
             ActiveBodyTimelines = (main, upperBody);
             ActiveFaceTimeline = face;
 
             if(BodyPoses.TryGetValue(ActiveBodyTimelines, out var bodyPose)) {
+                _pluginLog.Verbose($"Applying LivePose for Timeline[{main}, {upperBody}, {face}] on {Character.Name}");
                 PoseInfo = bodyPose;
             } else {
                 if(Character.ObjectIndex == 0) {

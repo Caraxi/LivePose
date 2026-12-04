@@ -21,8 +21,14 @@ using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using System.Linq;
+using LivePose.Capabilities.Actor;
+using LivePose.Capabilities.Core;
 using LivePose.Capabilities.Posing;
 using LivePose.Entities.Core;
+using OneOf;
 
 namespace LivePose;
 
@@ -208,11 +214,147 @@ public class LivePose : IDisposable {
         debugWindow.Toggle();
     }
 
-    public void ProcessCommand(List<string> args) {
+
+    private bool TryGetCapability<T>([NotNullWhen(true)] out T? capability) where T : Capability {
+        capability = null;
+        if(!TryGetService<IObjectTable>(out var objectTable)) return false;
+        if(objectTable.LocalPlayer == null) return false;;
+        if(!TryGetService<EntityManager>(out var manager)) return false;;
+        if(!manager.TryGetEntity(new EntityId(objectTable.LocalPlayer), out var entity)) return false;
+        return entity.TryGetCapability<T>(out capability);
+    }
+    
+    public void ProcessCommand(string baseCommand, List<string> args) {
+        var chatGui = TryGetService<IChatGui>(out var s) ? s : null;
+        
         if (args.Count < 1) {
             ToggleOverlay();
         } else {
             switch (args[0].ToLowerInvariant()) {
+                case "speed":
+
+                    if(!TryGetCapability<ActionTimelineCapability>(out var atc)) {
+                        chatGui?.PrintError("Command unavailable", "LivePose");
+                        return;
+                    }
+
+                    float speed = 100;
+                    
+                    
+                    
+                    if(args.Count > 1) {
+
+                        if(args[1].Equals("togglefreeze", StringComparison.InvariantCultureIgnoreCase)) {
+                            speed = atc.SpeedMultiplierOverride == 0 ? 100 : 0;
+                        } else if(args[1].EndsWith('%')) {
+                            float.TryParse(args[1][1..^1], out speed);
+                        } else {
+                            float.TryParse(args[1], out speed);
+                        }
+                        
+                    }
+                    
+                    
+                    
+                    atc.SetOverallSpeedOverride(speed / 100f);
+                    if (!args.Contains("silent", StringComparer.InvariantCultureIgnoreCase)) {
+                        chatGui?.Print($"Animation Speed set to {(atc.SpeedMultiplierOverride ?? 1) * 100}%", "LivePose");
+                    };
+
+                    break;
+
+                case "load": {
+
+                    void ShowHelp() {
+                        chatGui?.Print($"{baseCommand} load <body|expression> <filePath>", "LivePose");
+                    }
+
+                    if(args.Count < 3) {
+                        ShowHelp();
+                        break;
+                    }
+
+
+                    if(!TryGetCapability<PosingCapability>(out var pc)) {
+                        chatGui?.PrintError("Command unavailable", "LivePose");
+                        return;
+                    }
+
+
+                    var type = args[1].ToLowerInvariant() switch
+                    {
+                        "b" or "body" => "body",
+                        "e" or "expression" => "expression",
+                        _ => "invalid"
+                    };
+
+
+                    if(type is not ("body" or "expression")) {
+                        chatGui?.PrintError($"'{type}' is a valid option. (body, expression)", "LivePose");
+                        break;
+                    }
+
+                    var path = args[2].StartsWith("\"") && args[2].EndsWith("\"") ? args[2][1..^1] : args[2];
+
+
+                    try {
+                        if(!File.Exists(path)) {
+                            chatGui?.PrintError($"Pose file '{path}' does not exist", "LivePose");
+                            break;
+                        }
+
+                        OneOf<PoseFile, CMToolPoseFile, LivePoseFile> poseFile;
+
+                        if(path.EndsWith(".pose")) {
+                            poseFile = ResourceProvider.Instance.GetFileDocument<PoseFile>(path);
+                        } else if(path.EndsWith(".livepose")) {
+                            poseFile = ResourceProvider.Instance.GetFileDocument<LivePoseFile>(path);
+                        } else if(path.EndsWith(".cmp")) {
+                            poseFile = ResourceProvider.Instance.GetFileDocument<CMToolPoseFile>(path);
+                        } else {
+                            chatGui?.PrintError($"'{path}' is not a valid pose file", "LivePose");
+                            break;
+                        }
+
+
+                        pc.ImportPose(poseFile, asExpression: type == "expression", asBody: type == "body");
+
+                    } catch(Exception ex) {
+                        chatGui?.PrintError(ex.Message, "LivePose");
+                    }
+
+
+
+                    break;
+                }
+                case "reset": {
+                    if(!TryGetCapability<PosingCapability>(out var pc)) {
+                        chatGui?.PrintError("Command unavailable", "LivePose");
+                        return;
+                    }
+
+                    var type = args.Count >= 2 ? args[1].ToLowerInvariant() : "all";
+                    
+                    switch(type) {
+                        case "all" or "a":
+                            pc.SkeletonPosing.PoseInfo.Clear(pc.SkeletonPosing.FilterBodyBones);
+                            pc.SkeletonPosing.PoseInfo.Clear(pc.SkeletonPosing.FilterFaceBones);
+                            pc.SkeletonPosing.PoseInfo.Clear(b => b.Slot == PoseInfoSlot.Minion);
+                            break;
+                        case "body" or "b":
+                            pc.SkeletonPosing.PoseInfo.Clear(pc.SkeletonPosing.FilterBodyBones);
+                            break;
+                        case "face" or "f" or "expression" or "e":
+                            pc.SkeletonPosing.PoseInfo.Clear(pc.SkeletonPosing.FilterFaceBones);
+                            break;
+                        case "minion" or "m":
+                            pc.SkeletonPosing.PoseInfo.Clear(b => b.Slot == PoseInfoSlot.Minion);
+                            break;
+                    }
+                    
+                    break;
+                }
+                    
                 case "debug":
                     ToggleDebugWindow();
                     break;

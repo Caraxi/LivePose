@@ -215,6 +215,7 @@ public class IpcService : IDisposable
             return;
         }
         
+        _pluginLog.Verbose($"Setting pose for {obj.Name}");
         _fakePoseService.SetPosed(obj, true);
         _entityActorManager.AttachActor(obj);
         _fakePoseService.SetPosed(obj, false);
@@ -264,7 +265,7 @@ public class IpcService : IDisposable
                     skeletonPosingCapability.MinionPoses[pose.Minion] = DeserializePose(pose.Pose);
                 }
                 
-                skeletonPosingCapability.ApplyTimelinePose();
+                skeletonPosingCapability.ApplyTimelinePose(true);
                 skeletonPosingCapability.ApplyMinionPose();
             }
             
