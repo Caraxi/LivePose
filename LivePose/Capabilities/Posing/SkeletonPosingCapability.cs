@@ -242,8 +242,9 @@ namespace LivePose.Capabilities.Posing
                 _pluginLog.Debug($"{Character.Name} not ready for ApplyTimelinePose");
                 if(retryIfNotReady && maxRetryCount > 0) {
                     _framework.RunOnTick(() => {
+                        if(CapabilityLifetime.IsCancellationRequested) return;
                         ApplyTimelinePose(true, maxRetryCount - 1);
-                    }, delayTicks: 20);
+                    }, delayTicks: 20, cancellationToken: CapabilityLifetime.Token);
                 }
                 return;
             }
@@ -262,8 +263,9 @@ namespace LivePose.Capabilities.Posing
 
                 if(retryIfNotReady && maxRetryCount > 0) {
                     _framework.RunOnTick(() => {
+                        if(CapabilityLifetime.IsCancellationRequested) return;
                         ApplyTimelinePose(main, upperBody, face, true, maxRetryCount - 1);
-                    }, delayTicks: 20);
+                    }, delayTicks: 20, cancellationToken: CapabilityLifetime.Token);
                 }
                 
                 return;
@@ -387,7 +389,8 @@ namespace LivePose.Capabilities.Posing
 
         
         private readonly Dictionary<BonePoseInfoId, bool> isFaceBoneMap = new();
-        private bool IsFaceBone(BonePoseInfoId obj) {
+        private unsafe bool IsFaceBone(BonePoseInfoId obj) {
+            if(!IsReady) return false;
             if(obj.Slot != PoseInfoSlot.Character) return false;
             if(isFaceBoneMap.TryGetValue(obj, out var val)) return val;
             var skeleton = obj.Slot switch {
@@ -395,6 +398,7 @@ namespace LivePose.Capabilities.Posing
                 _ => null
             };
 
+            if(skeleton == null || skeleton.CharacterBase == null || skeleton.CharacterBase->CharacterBase.GetModelType() != CharacterBase.ModelType.Human) return false;
             var bone = skeleton?.GetFirstVisibleBone(obj.BoneName);
             isFaceBoneMap.TryAdd(obj, bone?.IsFaceBone ?? false);
             return bone?.IsFaceBone ?? false;

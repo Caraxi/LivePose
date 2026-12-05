@@ -28,6 +28,7 @@ public abstract class ActorCharacterCapability(ActorEntity parent) : ActorCapabi
     
     public unsafe bool IsReady {
         get {
+            if(CapabilityLifetime.IsCancellationRequested) return false;
             var chr = NativeCharacter;
             if(chr == null) return false;
             if(chr->DrawObject == null) return false;
